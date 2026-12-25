@@ -17,21 +17,74 @@ The platform integrates periodic sensor sampling, interrupt-driven motion detect
 
 ## Architecture
 
-```text
-ADXL345 INT1 (PB5)
-         |
-    EXTI9_5 ISR
-         |
-    Event Mailbox
-         |
-     TaskADXL ---> ADXL Data Mailbox ---+
-                                       |
-      TaskLPS ---> LPS Mailbox ---------+--> TaskLogger --> USART2 TX
-                                       |
-    TaskSonar ---> Sonar Mailbox -------+
+### System architecture
 
-    TaskLPS and TaskADXL share I2C1 through a mutex.
+```mermaid
+flowchart TD
+    APP["Application tasks<br/>LPS · ADXL · Sonar · Logger · Idle"]
+    subgraph SERVICES["Firmware services"]
+        K["RTOS kernel<br/>Round-robin · SysTick · PendSV"]
+        IPC["IPC<br/>Mutex · Mailbox"]
+        DRV["Peripheral drivers<br/>I2C1 · TIM2 · USART2"]
+        IRQ["Interrupt handling<br/>EXTI5"]
+    end
+    MCU["STM32F411RE · Cortex-M4<br/>CMSIS / register access"]
+    HW["LPS25HB · ADXL345 · HC-SR04"]
+
+    APP --> K
+    APP --> IPC
+    APP --> DRV
+    IPC --> K
+    IRQ --> IPC
+    K --> MCU
+    DRV --> MCU
+    MCU -->|EXTI interrupt| IRQ
+    MCU <--> HW
+
+    classDef app fill:#dbeafe,stroke:#2563eb,color:#172554
+    classDef kernel fill:#ede9fe,stroke:#7c3aed,color:#3b0764
+    classDef driver fill:#ccfbf1,stroke:#0f766e,color:#134e4a
+    classDef hardware fill:#f1f5f9,stroke:#64748b,color:#0f172a
+    class APP app
+    class K,IPC kernel
+    class DRV,IRQ driver
+    class MCU,HW hardware
 ```
+
+### Interrupt-driven data flow
+
+```mermaid
+flowchart TD
+    INT["ADXL345 · INT1 / PB5"] --> ISR["EXTI9_5 ISR"]
+    ISR -->|Event| EVT["Event Mailbox"]
+    EVT --> A["TaskADXL"]
+
+    L["TaskLPS"] --> LM["LPS Mailbox"]
+    A --> AM["ADXL Data Mailbox"]
+    S["TaskSonar"] --> SM["Sonar Mailbox"]
+
+    L -.- MUTEX["Shared I2C1 Mutex"]
+    A -.- MUTEX
+
+    LM --> LOG["TaskLogger"]
+    AM --> LOG
+    SM --> LOG
+    LOG --> UART["USART2 TX · 115200 baud"]
+    UART --> PC["Serial terminal"]
+
+    classDef task fill:#dbeafe,stroke:#2563eb,color:#172554
+    classDef mailbox fill:#ede9fe,stroke:#7c3aed,color:#3b0764
+    classDef sync fill:#fef3c7,stroke:#d97706,color:#78350f
+    classDef output fill:#dcfce7,stroke:#16a34a,color:#14532d
+    classDef hardware fill:#f1f5f9,stroke:#64748b,color:#0f172a
+    class L,A,S task
+    class EVT,LM,AM,SM mailbox
+    class ISR,MUTEX sync
+    class LOG,UART,PC output
+    class INT hardware
+```
+
+Solid arrows show event and data flow. Dotted links indicate shared I2C1 bus synchronization, not data transfers. TaskLogger is the only UART writer after scheduler startup.
 
 ### Kernel
 
