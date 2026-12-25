@@ -4,6 +4,35 @@ A small preemptive RTOS for the **STM32F411RE (Cortex-M4)**, written in C and AR
 
 The platform integrates periodic sensor sampling, interrupt-driven motion detection and UART logging.
 
+## Hardware demo
+
+NUCLEO-F411RE prototype with LPS25HB, HC-SR04, ADXL345 and a logic analyzer.
+
+![Three-sensor prototype](docs/images/adxl_hardware_setup.jpg)
+
+### UART output
+
+RealTerm capture from the prototype. The output includes temperature and pressure, ultrasonic distance and raw signed XYZ acceleration counts.
+
+![RealTerm sensor output](docs/images/adxl_uart_log.png)
+
+### I2C verification
+
+PulseView capture of the 100 kHz I2C bus, acquired at 12 MHz with 10 million samples.
+
+![ADXL345 I2C transactions](docs/images/adxl_i2c_capture.png)
+
+Two decoded transactions to the ADXL345 (7-bit address `0x53`):
+
+| Register | Read data (hex) | Description |
+| --- | --- | --- |
+| `0x30` | `12` | INT_SOURCE; ACTIVITY bit set |
+| `0x32` | `A8 FF 45 FF 1E FF` | Six-byte XYZ burst read |
+
+The second transfer returns three little-endian signed 16-bit values: X = -88, Y = -187, Z = -226 (raw counts). Both transfers use a repeated START and end with NACK and STOP.
+
+The capture verifies the I2C transactions; INT1 and RTOS scheduling are not captured directly. The photographs and captures document the ADXL345 prototype before repository integration.
+
 ## Features
 
 - Round-robin scheduling with a 10 ms SysTick interval.
@@ -20,16 +49,19 @@ The platform integrates periodic sensor sampling, interrupt-driven motion detect
 ### System architecture
 
 ```mermaid
+%%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false, "padding": 20, "nodeSpacing": 35, "rankSpacing": 45}}}%%
 flowchart TD
-    APP["Application tasks<br/>LPS · ADXL · Sonar · Logger · Idle"]
+    APP["Application tasks"]
     subgraph SERVICES["Firmware services"]
-        K["RTOS kernel<br/>Round-robin · SysTick · PendSV"]
-        IPC["IPC<br/>Mutex · Mailbox"]
-        DRV["Peripheral drivers<br/>I2C1 · TIM2 · USART2"]
-        IRQ["Interrupt handling<br/>EXTI5"]
+        K["RTOS kernel"]
+        IPC["IPC services"]
+        DRV["Peripheral drivers"]
+        IRQ["EXTI handler"]
     end
-    MCU["STM32F411RE · Cortex-M4<br/>CMSIS / register access"]
-    HW["LPS25HB · ADXL345 · HC-SR04"]
+    MCU["STM32F411RE"]
+    LPS_HW["LPS25HB"]
+    ADXL_HW["ADXL345"]
+    SONAR_HW["HC-SR04"]
 
     APP --> K
     APP --> IPC
@@ -39,7 +71,9 @@ flowchart TD
     K --> MCU
     DRV --> MCU
     MCU -->|EXTI interrupt| IRQ
-    MCU <--> HW
+    MCU <--> LPS_HW
+    MCU <--> ADXL_HW
+    MCU <--> SONAR_HW
 
     classDef app fill:#dbeafe,stroke:#2563eb,color:#172554
     classDef kernel fill:#ede9fe,stroke:#7c3aed,color:#3b0764
@@ -48,14 +82,17 @@ flowchart TD
     class APP app
     class K,IPC kernel
     class DRV,IRQ driver
-    class MCU,HW hardware
+    class MCU,LPS_HW,ADXL_HW,SONAR_HW hardware
 ```
+
+Application tasks: `TaskLPS`, `TaskADXL`, `TaskSonar`, `TaskLogger` and `IdleTask`. RTOS services use SysTick, PendSV, mutexes and mailboxes; peripheral drivers use I2C1, TIM2 and USART2 through CMSIS and direct register access.
 
 ### Interrupt-driven data flow
 
 ```mermaid
+%%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false, "padding": 20, "nodeSpacing": 35, "rankSpacing": 45}}}%%
 flowchart TD
-    INT["ADXL345 · INT1 / PB5"] --> ISR["EXTI9_5 ISR"]
+    INT["ADXL345"] -->|INT1 / PB5| ISR["EXTI9_5 ISR"]
     ISR -->|Event| EVT["Event Mailbox"]
     EVT --> A["TaskADXL"]
 
@@ -63,13 +100,13 @@ flowchart TD
     A --> AM["ADXL Data Mailbox"]
     S["TaskSonar"] --> SM["Sonar Mailbox"]
 
-    L -.- MUTEX["Shared I2C1 Mutex"]
+    L -.- MUTEX["I2C1 mutex"]
     A -.- MUTEX
 
     LM --> LOG["TaskLogger"]
     AM --> LOG
     SM --> LOG
-    LOG --> UART["USART2 TX · 115200 baud"]
+    LOG --> UART["USART2 TX"]
     UART --> PC["Serial terminal"]
 
     classDef task fill:#dbeafe,stroke:#2563eb,color:#172554
@@ -84,7 +121,7 @@ flowchart TD
     class INT hardware
 ```
 
-Solid arrows show event and data flow. Dotted links indicate shared I2C1 bus synchronization, not data transfers. TaskLogger is the only UART writer after scheduler startup.
+Solid arrows show event and data flow. Dotted links indicate shared I2C1 bus synchronization, not data transfers. TaskLogger is the only UART writer after scheduler startup (115200 baud).
 
 ### Kernel
 
@@ -126,35 +163,6 @@ Target: NUCLEO-F411RE, 16 MHz HSI clock.
 I2C1: 100 kHz. ADXL345: 7-bit address `0x53`, DEVID `0xE5`, full resolution, ±4 g, 100 Hz output data rate, 125 mg activity threshold. TIM2: 1 µs counter tick.
 
 Use a common ground, suitable I2C pull-ups to 3.3 V and appropriate voltage adaptation for the HC-SR04 ECHO signal.
-
-## Hardware demo
-
-NUCLEO-F411RE prototype with LPS25HB, HC-SR04, ADXL345 and a logic analyzer.
-
-![Three-sensor prototype](docs/images/adxl_hardware_setup.jpg)
-
-### UART output
-
-RealTerm capture from the prototype. The output includes temperature and pressure, ultrasonic distance and raw signed XYZ acceleration counts.
-
-![RealTerm sensor output](docs/images/adxl_uart_log.png)
-
-### I2C verification
-
-PulseView capture of the 100 kHz I2C bus, acquired at 12 MHz with 10 million samples.
-
-![ADXL345 I2C transactions](docs/images/adxl_i2c_capture.png)
-
-Two decoded transactions to the ADXL345 (7-bit address `0x53`):
-
-| Register | Read data (hex) | Description |
-| --- | --- | --- |
-| `0x30` | `12` | INT_SOURCE; ACTIVITY bit set |
-| `0x32` | `A8 FF 45 FF 1E FF` | Six-byte XYZ burst read |
-
-The second transfer returns three little-endian signed 16-bit values: X = -88, Y = -187, Z = -226 (raw counts). Both transfers use a repeated START and end with NACK and STOP.
-
-The capture verifies the I2C transactions; INT1 and RTOS scheduling are not captured directly. The photographs and captures document the ADXL345 prototype before repository integration.
 
 ## Project structure
 
