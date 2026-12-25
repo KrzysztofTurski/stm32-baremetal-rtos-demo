@@ -32,7 +32,7 @@
 		<link>
 			<name>core</name>
 			<type>2</type>
-			<location>C:/Users/tur/Desktop/RTOS/stm32-baremetal-rtos-demo/core</location>
+			<locationURI>PARENT-2-PROJECT_LOC/core</locationURI>
 		</link>
 	</linkedResources>
 </projectDescription>

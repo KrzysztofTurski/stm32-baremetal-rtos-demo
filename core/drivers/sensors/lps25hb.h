@@ -2,24 +2,26 @@
 #define LPS25HB_H
 
 #include <stdint.h>
+#include <stdbool.h>
 #include "stm32f4xx.h"
 
-/*
- * LPS25HB – czujnik ciśnienia i temperatury
- */
+/* LPS25HB pressure and temperature sensor. */
 
 #define LPS25HB_WHOAMI_EXPECTED  0xBD
 
-/* Inicjalizacja czujnika */
-void LPS25HB_init(void);
+/* Initialize sensor. */
+bool LPS25HB_init(void);
 
-/* Odczyt ciśnienia (surowa wartość lub przeliczona – zależnie od implementacji) */
+/* Read raw pressure. */
 uint32_t LPS25HB_readPressure(void);
 
-/* Odczyt temperatury */
+/* Read raw temperature. */
 int16_t LPS25HB_readTemperature(void);
 
-/* Odczyt rejestru WHO_AM_I */
+/* Read pressure and temperature in one transfer. */
+bool LPS25HB_readSample(int16_t *temperature, uint32_t *pressure);
+
+/* Read WHO_AM_I. */
 uint8_t LPS25HB_readWhoAmI(void);
 
 #endif /* LPS25HB_H */

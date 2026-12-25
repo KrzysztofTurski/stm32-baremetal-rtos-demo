@@ -8,7 +8,7 @@
 .extern currentPt
 .extern osSchedulerRRWithSleep
 
-/* ---------------- PendSV_Handler ---------------- */
+/* PendSV_Handler. */
 .type   PendSV_Handler, %function
 .thumb_func
 PendSV_Handler:
@@ -32,7 +32,7 @@ PendSV_Handler:
     cpsie   i
     bx      lr
 
-/* ---------------- osSchedulerLaunch ---------------- */
+/* osSchedulerLaunch. */
 .type   osSchedulerLaunch, %function
 .thumb_func
 osSchedulerLaunch:
@@ -43,9 +43,9 @@ osSchedulerLaunch:
     pop     {r4-r11}
     pop     {r12}
     pop     {r0-r3}
-    add     sp, sp, #4      /* skip LR */
+    add     sp, sp, #4      /* Skip LR. */
     pop     {lr}
-    add     sp, sp, #4      /* skip xPSR */
+    add     sp, sp, #4      /* Skip xPSR. */
 
     cpsie   i
     bx      lr

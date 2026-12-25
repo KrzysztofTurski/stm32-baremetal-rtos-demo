@@ -52,8 +52,7 @@
 									<listOptionValue builtIn="false" value="../../../core/app"/>
 									<listOptionValue builtIn="false" value="../../../core/drivers/bus/usart"/>
 									<listOptionValue builtIn="false" value="../../../core/rtos/ipc"/>
-									<listOptionValue builtIn="false" value="../-I../../core/app"/>
-									<listOptionValue builtIn="false" value="../../../core/app/log"/>
+																		<listOptionValue builtIn="false" value="../../../core/app/log"/>
 									<listOptionValue builtIn="false" value="../../../core/drivers/bus/i2c"/>
 									<listOptionValue builtIn="false" value="../../../core/drivers/sensors"/>
 								</option>

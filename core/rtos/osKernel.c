@@ -1,8 +1,8 @@
 #include "osKernel.h"
 #include "stm32f4xx.h"
 
-#define NUM_OF_THREADS    4
-#define IDLE_THREAD_IDX   3
+#define NUM_OF_THREADS    5    /* LPS, Sonar, Logger, ADXL, Idle. */
+#define IDLE_THREAD_IDX   4
 
 #define STACKSIZE         800
 #define BUS_FREQ          16000000U
@@ -23,7 +23,8 @@ typedef struct tcb {
 tcbType tcbs[NUM_OF_THREADS];
 tcbType *currentPt;
 
-static int32_t TCB_STACK[NUM_OF_THREADS][STACKSIZE];
+/* Align thread stacks to 8 bytes. */
+_Alignas(8) static int32_t TCB_STACK[NUM_OF_THREADS][STACKSIZE];
 
 static void IdleTask(void);
 void osSchedulerLaunch(void);
@@ -38,11 +39,10 @@ static void IdleTask(void)
 
 static void osKernelStackInit(int i)
 {
-    /* Stack pre-fill for debug + initial exception frame:
-       -16 words reserved for HW-saved context (R0-R3,R12,LR,PC,xPSR) + space */
+    /* Initial context: 8 software-saved and 8 hardware-saved words. */
     tcbs[i].stackPt = &TCB_STACK[i][STACKSIZE - 16];
 
-    TCB_STACK[i][STACKSIZE - 1]  = 0x01000000; /* xPSR (Thumb bit) */
+    TCB_STACK[i][STACKSIZE - 1]  = 0x01000000; /* xPSR (Thumb bit). */
     TCB_STACK[i][STACKSIZE - 3]  = 0x14141414;
     TCB_STACK[i][STACKSIZE - 4]  = 0x12121212;
     TCB_STACK[i][STACKSIZE - 5]  = 0x03030303;
@@ -61,13 +61,15 @@ static void osKernelStackInit(int i)
 
 uint8_t osKernelAddThreads(void (*TaskLPS)(void),
                            void (*TaskSonar)(void),
-                           void (*TaskLogger)(void))
+                           void (*TaskLogger)(void),
+                           void (*TaskADXL)(void))
 {
     __disable_irq();
 
     tcbs[0].nextPt = &tcbs[1];
     tcbs[1].nextPt = &tcbs[2];
-    tcbs[2].nextPt = &tcbs[IDLE_THREAD_IDX];
+    tcbs[2].nextPt = &tcbs[3];
+    tcbs[3].nextPt = &tcbs[IDLE_THREAD_IDX];
     tcbs[IDLE_THREAD_IDX].nextPt = &tcbs[0];
 
     osKernelStackInit(0);
@@ -78,6 +80,9 @@ uint8_t osKernelAddThreads(void (*TaskLPS)(void),
 
     osKernelStackInit(2);
     TCB_STACK[2][STACKSIZE - 2] = (int32_t)TaskLogger;
+
+    osKernelStackInit(3);
+    TCB_STACK[3][STACKSIZE - 2] = (int32_t)TaskADXL;
 
     osKernelStackInit(IDLE_THREAD_IDX);
     TCB_STACK[IDLE_THREAD_IDX][STACKSIZE - 2] = (int32_t)IdleTask;
@@ -129,7 +134,7 @@ void osThreadSleep(uint32_t sleep_ms)
 
 void SysTick_Handler(void)
 {
-    /* 1ms tick: updates sleep counters and pends PendSV for preemption */
+    /* Update sleep counters and request a context switch each tick. */
     for (int i = 0; i < NUM_OF_THREADS; i++) {
         if (tcbs[i].sleepTime > 0) {
             tcbs[i].sleepTime--;
@@ -149,8 +154,8 @@ void osSchedulerRRWithSleep(void)
 
         if (currentPt->state == BLOCKED_MUTEX)     continue;
         if (currentPt->state == BLOCKED_MBOX_RX)   continue;
-        //if (currentPt->state == BLOCKED_QUEUE_RX)  continue;
-        //if (currentPt->state == BLOCKED_QUEUE_TX)  continue;
+
+
         if (currentPt->state == SLEEPING)          continue;
 
         return;
@@ -166,8 +171,7 @@ int osThreadGetId(void)
 
 void osThreadBlock(threadState_t reason)
 {
-    /* Called with IRQs disabled by the caller.
-       This must be atomic (no lost-wakeup): set state, pend PendSV, then re-enable IRQs. */
+    /* Caller disables IRQs. Set state and pend PendSV before enabling IRQs. */
     currentPt->state = reason;
 
     SCB->ICSR |= SCB_ICSR_PENDSVSET_Msk;

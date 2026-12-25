@@ -3,9 +3,7 @@
 
 #include <stdint.h>
 
-/* Low-level blocking USART2 driver (TX only).
- * Must be called from a single context or protected by a mutex.
- */
+/* Blocking USART2 TX. Serialize concurrent callers. */
 
 void usart2_init_16mhz_115200(void);
 void usart2_putc(char c);
