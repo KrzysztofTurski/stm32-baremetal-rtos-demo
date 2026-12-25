@@ -29,8 +29,7 @@ void osMutexLock(osMutex_t *m)
         return;
     }
 
-    /* Atomic wait: register as waiting while IRQs are OFF, then block.
-       Prevents lost-wakeup when another task unlocks in the gap. */
+    /* Register and block with IRQs disabled to prevent a lost wakeup. */
     m->waitingMask |= (1U << me);
     osThreadBlock(BLOCKED_MUTEX);
 }
@@ -48,7 +47,7 @@ void osMutexUnlock(osMutex_t *m)
         int next = findFirst(m->waitingMask);
         m->waitingMask &= ~(1U << next);
 
-        /* Direct handoff */
+        /* Direct ownership handoff. */
         m->locked = 1;
         m->owner  = next;
 

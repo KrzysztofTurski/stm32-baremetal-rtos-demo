@@ -3,10 +3,7 @@
 #include "stm32f4xx.h"
 #include <stdint.h>
 
-/* Mailbox "latest" (single-slot):
- * - osMailboxPut() overwrites previous sample
- * - osMailboxGet() blocks caller until data becomes available
- */
+/* Single-slot mailbox: put overwrites; get blocks until data is available. */
 typedef struct {
     volatile uint32_t a;
     volatile uint32_t b;
@@ -18,9 +15,12 @@ void osMailboxInit(osMailbox2x32_t *m);
 
 void osMailboxPut(osMailbox2x32_t *m, uint32_t a, uint32_t b);
 
+/* ISR-safe put; wake a waiting receiver. */
+void osMailboxPutFromISR(osMailbox2x32_t *m, uint32_t a, uint32_t b);
+
 void osMailboxGet(osMailbox2x32_t *m, uint32_t *a, uint32_t *b);
 
-/* Non-blocking read; returns 1 if data read, 0 if mailbox empty */
+/* Non-blocking read: 1 on success, 0 if empty. */
 int  osMailboxTryGet(osMailbox2x32_t *m, uint32_t *a, uint32_t *b);
 
 #endif

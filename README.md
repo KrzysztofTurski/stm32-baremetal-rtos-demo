@@ -1,200 +1,219 @@
-# STM32F411RE Bare-Metal RTOS Platform 
+# STM32F411RE Bare-Metal RTOS Platform
 
-An educational bare-metal RTOS platform for the **STM32F411RE (Cortex-M4)**, written from scratch in **C + ARM assembly (PendSV)**.  
-No HAL. No FreeRTOS.
+A small preemptive RTOS for the **STM32F411RE (Cortex-M4)**, written in C and ARM assembly. The kernel, IPC mechanisms and peripheral drivers use direct register access and CMSIS, without HAL or FreeRTOS.
 
-This repository focuses on learning and demonstrating how a minimal **preemptive RTOS kernel**, **IPC primitives**, and **real peripheral drivers**
-work together in a clean project structure and run on real hardware.
+The platform integrates periodic sensor sampling, interrupt-driven motion detection and UART logging.
 
-> **Status:** actively developed (WIP).  
-> The RTOS core is stable (SysTick + PendSV, sleep, mutex, mailbox) and the platform already runs on real hardware with live UART logs and sensor sampling.
+## Hardware demo
 
----
+NUCLEO-F411RE prototype with LPS25HB, HC-SR04, ADXL345 and a logic analyzer.
 
-## Demo (real hardware)
+![Three-sensor prototype](docs/images/adxl_hardware_setup.jpg)
 
-**UART logging output (RealTerm):**  
-![UART log screenshot](docs/images/uart_log.png)
+### UART output
 
-**Hardware setup (STM32 + sensors):**  
-![Hardware setup](docs/images/hardware_setup.png)
+RealTerm capture from the prototype. The output includes temperature and pressure, ultrasonic distance and raw signed XYZ acceleration counts.
 
----
+![RealTerm sensor output](docs/images/adxl_uart_log.png)
 
-## Highlights
+### I2C verification
 
-### Kernel / RTOS
-- **Preemptive Round-Robin scheduler** driven by **SysTick (1 ms)** and **PendSV**
-- **Context switching in ASM** (`core/rtos/osPort.s`)
-- Thread states:
-  - `READY`
-  - `SLEEPING`
-  - `BLOCKED_MUTEX`
-  
-- `IdleTask` uses **`__WFI()`** to sleep the CPU when no thread is runnable
+PulseView capture of the 100 kHz I2C bus, acquired at 12 MHz with 10 million samples.
 
-### IPC
-- **Mutex** with atomic block/unblock (lost-wakeup bug fixed)
-- **Mailbox “latest sample”** (overwrite semantics, no queue buildup)
-- Queue + semaphore stubs available for extension:
-  - `osQueue.*`
-  - `osSemaphore.*`
+![ADXL345 I2C transactions](docs/images/adxl_i2c_capture.png)
 
-### Drivers / Peripherals
-- **USART2 TX** logging (single-writer principle via Logger task)
-- **I2C1** driver (register-level)
-- Integrated sensors:
-  - **LPS25HB** over I2C1 (temperature + pressure)
-  - **HC-SR04** ultrasonic distance measurement using **TIM2 input capture**
+Two decoded transactions to the ADXL345 (7-bit address `0x53`):
 
----
+| Register | Read data (hex) | Description |
+| --- | --- | --- |
+| `0x30` | `12` | INT_SOURCE; ACTIVITY bit set |
+| `0x32` | `A8 FF 45 FF 1E FF` | Six-byte XYZ burst read |
 
-## High-level architecture
+The second transfer returns three little-endian signed 16-bit values: X = -88, Y = -187, Z = -226 (raw counts). Both transfers use a repeated START and end with NACK and STOP.
 
-### Scheduling flow
-1. **SysTick (1 ms)** decrements `sleepTime` for sleeping threads and wakes them when it reaches 0.
-2. SysTick sets **PendSV** to request a context switch.
-3. **PendSV handler** saves the current context, selects the next runnable thread (RR), restores its context, and returns.
+The capture verifies the I2C transactions; INT1 and RTOS scheduling are not captured directly. The photographs and captures document the ADXL345 prototype before repository integration.
 
-### Data flow (pipeline)
+## Features
 
-Two producer tasks sample sensors and publish data to “latest” mailboxes.  
-A single Logger task consumes those samples, converts/formats them, and outputs via UART.
+- Round-robin scheduling with a 10 ms SysTick interval.
+- PendSV context switching in ARM assembly.
+- Five threads (including IdleTask), each with an 8-byte-aligned stack of 800 32-bit words.
+- Blocking mutex and single-slot mailboxes with overwrite semantics.
+- ISR-to-thread notification through a blocking event mailbox.
+- Register-level I2C1 driver with burst transfers, error detection and controller reset on failed transfers.
+- TIM2 input capture for ultrasonic distance measurement.
+- Single UART writer after scheduler startup.
 
-```text
-[TaskLPS]   ┐
-            ├──> mailbox (latest) ──> [TaskLogger] ──> USART2 TX
-[TaskSonar] ┘
+## Architecture
+
+### System architecture
+
+```mermaid
+%%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false, "padding": 20, "nodeSpacing": 35, "rankSpacing": 45}}}%%
+flowchart TD
+    APP["Application tasks"]
+    subgraph SERVICES["Firmware services"]
+        K["RTOS kernel"]
+        IPC["IPC services"]
+        DRV["Peripheral drivers"]
+        IRQ["EXTI handler"]
+    end
+    MCU["STM32F411RE"]
+    LPS_HW["LPS25HB"]
+    ADXL_HW["ADXL345"]
+    SONAR_HW["HC-SR04"]
+
+    APP --> K
+    APP --> IPC
+    APP --> DRV
+    IPC --> K
+    IRQ --> IPC
+    K --> MCU
+    DRV --> MCU
+    MCU -->|EXTI interrupt| IRQ
+    MCU <--> LPS_HW
+    MCU <--> ADXL_HW
+    MCU <--> SONAR_HW
+
+    classDef app fill:#dbeafe,stroke:#2563eb,color:#172554
+    classDef kernel fill:#ede9fe,stroke:#7c3aed,color:#3b0764
+    classDef driver fill:#ccfbf1,stroke:#0f766e,color:#134e4a
+    classDef hardware fill:#f1f5f9,stroke:#64748b,color:#0f172a
+    class APP app
+    class K,IPC kernel
+    class DRV,IRQ driver
+    class MCU,LPS_HW,ADXL_HW,SONAR_HW hardware
 ```
 
-## Tasks (current)
+Application tasks: `TaskLPS`, `TaskADXL`, `TaskSonar`, `TaskLogger` and `IdleTask`. RTOS services use SysTick, PendSV, mutexes and mailboxes; peripheral drivers use I2C1, TIM2 and USART2 through CMSIS and direct register access.
 
-- **TaskLPS (producer)**
-  - reads raw temperature/pressure from LPS25HB over I2C1
-  - publishes `(temp_raw, press_raw)` to the mailbox
-  - sleeps ~1000 ms
+### Interrupt-driven data flow
 
-- **TaskSonar (producer)**
-  - triggers HC-SR04, measures echo pulse width via TIM2 input capture
-  - performs `median3()` filtering (noise reduction)
-  - publishes `distance_cm` to the mailbox
+```mermaid
+%%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false, "padding": 20, "nodeSpacing": 35, "rankSpacing": 45}}}%%
+flowchart TD
+    INT["ADXL345"] -->|INT1 / PB5| ISR["EXTI9_5 ISR"]
+    ISR -->|Event| EVT["Event Mailbox"]
+    EVT --> A["TaskADXL"]
 
-- **TaskLogger (consumer)**
-  - receives latest samples from mailboxes
-  - converts and formats values
-  - prints log lines on USART2 (mutex-protected single writer)
+    L["TaskLPS"] --> LM["LPS Mailbox"]
+    A --> AM["ADXL Data Mailbox"]
+    S["TaskSonar"] --> SM["Sonar Mailbox"]
 
+    L -.- MUTEX["I2C1 mutex"]
+    A -.- MUTEX
 
-Example log lines:
-```text
-LPS: 24.40 C | 1014.00 hPa
-HC:  D=15 cm
+    LM --> LOG["TaskLogger"]
+    AM --> LOG
+    SM --> LOG
+    LOG --> UART["USART2 TX"]
+    UART --> PC["Serial terminal"]
+
+    classDef task fill:#dbeafe,stroke:#2563eb,color:#172554
+    classDef mailbox fill:#ede9fe,stroke:#7c3aed,color:#3b0764
+    classDef sync fill:#fef3c7,stroke:#d97706,color:#78350f
+    classDef output fill:#dcfce7,stroke:#16a34a,color:#14532d
+    classDef hardware fill:#f1f5f9,stroke:#64748b,color:#0f172a
+    class L,A,S task
+    class EVT,LM,AM,SM mailbox
+    class ISR,MUTEX sync
+    class LOG,UART,PC output
+    class INT hardware
 ```
 
----
+Solid arrows show event and data flow. Dotted links indicate shared I2C1 bus synchronization, not data transfers. TaskLogger is the only UART writer after scheduler startup (115200 baud).
+
+### Kernel
+
+SysTick decrements the sleep counters and requests PendSV. PendSV saves the current thread context, selects the next runnable thread and restores its context. IdleTask executes `__WFI()`.
+
+Thread states: `READY`, `SLEEPING`, `BLOCKED_MUTEX`, `BLOCKED_MBOX_RX`.
+
+### Tasks
+
+| Thread | Function | Timing / trigger |
+| --- | --- | --- |
+| TaskLPS | Temperature and pressure over I2C1 | 6 s sleep between iterations |
+| TaskSonar | Median of three HC-SR04 readings | 6 s sleep between measurement groups |
+| TaskADXL | Reads INT_SOURCE and raw XYZ over I2C1 | Activity interrupt on INT1 |
+| TaskLogger | Reads data mailboxes and formats UART output | 200 ms sleep between iterations |
+| IdleTask | Wait for interrupt | No sensor processing |
+
+### ADXL345 interrupt handling
+
+The EXTI handler clears the pending flag and posts an event using `osMailboxPutFromISR()`. TaskADXL blocks on `osMailboxGet()` until an event arrives, then reads the interrupt source and, when activity is confirmed, reads six XYZ bytes. The sample is published through a separate data mailbox.
+
+The ISR does not perform I2C transactions or UART logging. Both sensor tasks acquire the I2C1 mutex before accessing the shared bus. Mailboxes retain the latest sample or pending event; they are not FIFO queues.
+
+Diagnostic variables include `adxlDeviceId`, `adxlIrqCount`, `adxlMotionSamples` and `adxlI2cErrors`.
 
 ## Hardware
 
-### Target board
-- **STM32F411RE** (e.g., NUCLEO-F411RE)
+Target: NUCLEO-F411RE, 16 MHz HSI clock.
 
-### Sensor wiring (current setup)
+| Device | Signal | STM32 pin |
+| --- | --- | --- |
+| LPS25HB / ADXL345 | I2C1 SCL (AF4) | PB8 |
+| LPS25HB / ADXL345 | I2C1 SDA (AF4) | PB9 |
+| ADXL345 | INT1 / EXTI5 | PB5 |
+| HC-SR04 | TRIG | PA0 |
+| HC-SR04 | ECHO / TIM2_CH2 (AF1) | PA1 |
+| UART | USART2 TX (AF7) | PA2 |
 
-**LPS25HB (I2C1)**
-- SCL: PB8
-- SDA: PB9
-- Speed: 100 kHz
+I2C1: 100 kHz. ADXL345: 7-bit address `0x53`, DEVID `0xE5`, full resolution, ±4 g, 100 Hz output data rate, 125 mg activity threshold. TIM2: 1 µs counter tick.
 
-**HC-SR04 (TIM2 Input Capture)**
-- TRIG: PA0 (GPIO)
-- ECHO: PA1 (TIM2_CH2, AF1)
-- TIM2 configured for **1 µs tick** to measure pulse width
-
----
+Use a common ground, suitable I2C pull-ups to 3.3 V and appropriate voltage adaptation for the HC-SR04 ECHO signal.
 
 ## Project structure
 
 ```text
 stm32-baremetal-rtos-demo/
-├── README.md
-├── docs/
-│   └── images/
-│       ├── uart_log.png
-│       └── hardware_setup.png
 ├── core/
-│   ├── rtos/
-│   │   ├── osKernel.c/.h
-│   │   ├── osPort.s
-│   │   └── ipc/
-│   │       ├── osMutex.c/.h
-│   │       ├── osQueue.c/.h
-│   │       ├── osSemaphore.c/.h
-│   │       └── osMailbox.c/.h
+│   ├── app/
+│   │   ├── app.c/.h
+│   │   ├── adxl_irq.c/.h
+│   │   └── log/log.c/.h
 │   ├── drivers/
 │   │   ├── bus/
-│   │   │   ├── usart/usart2.c/.h
-│   │   │   └── i2c/i2c.c/.h
+│   │   │   ├── i2c/i2c1.c/.h
+│   │   │   └── usart/usart2.c/.h
 │   │   └── sensors/
-│   │       ├── hc_sr04/hc_sr04.c/.h
-│   │       └── lps25hb/lps25hb.c/.h
-│   └── app/
-│       ├── app.c/.h
-│       └── log/log.c/.h
-├── platform/
-│   └── stm32f411/cmsis/
-└── ide/
-    └── stm32cubeide/
+│   │       ├── adxl345.c/.h
+│   │       ├── hc_sr04.c/.h
+│   │       └── lps25hb.c/.h
+│   └── rtos/
+│       ├── osKernel.c/.h
+│       ├── osPort.s
+│       └── ipc/
+│           ├── osMailbox.c/.h
+│           └── osMutex.c/.h
+├── platform/stm32f411/cmsis/
+├── ide/stm32cubeide/
+├── docs/images/             # Hardware and protocol captures
+├── LICENSE
+└── README.md
+```
 
+## Build and run
 
+1. Clone the repository and import `ide/stm32cubeide/` as an existing project into STM32CubeIDE (do not copy it into the workspace).
+2. Select the Debug build configuration, clean and build the project.
+3. Flash the firmware to the NUCLEO-F411RE using ST-LINK.
+4. Open a serial terminal at 115200 baud, 8N1.
+5. Move the ADXL345 to trigger activity detection and observe the UART output.
 
----
+The Debug configuration is the intended build target. Release configuration still needs verification.
 
-## Build & Run
+## Roadmap
 
-This repository contains a ready-to-import STM32CubeIDE project:
+- Extended hardware and fault-injection tests.
+- FIFO queue IPC and optional timeouts.
+- Additional peripheral drivers.
 
-1. Open `ide/stm32cubeide/` in **STM32CubeIDE**
-2. Build and flash to the board
-3. Open a serial terminal for **USART2**
+## Background
 
-Recommended serial settings:
-- Baudrate: **115200**
-- 8N1
-
-> Note: the project intentionally avoids HAL. All peripheral setup is register-level.
-
----
-
-## Roadmap (planned)
-
-- Architecture documentation and diagrams  
-- CMSIS / platform cleanup and consistent naming  
-- FIFO queue IPC with optional timeouts  
-- Additional peripherals (SPI, DMA, selected sensors)  
-
-
----
-## Background & Inspiration
-
-This project is inspired by advanced embedded systems courses by  
-**Israel Gbati** (author of *Bare-Metal Embedded C Programming*).
-
-The implementation is independent and extended beyond the course material,  
-serving as a long-term learning and experimentation platform focused on:
-
-- ARM Cortex-M internals and exception handling  
-- RTOS kernel design and scheduling  
-- Low-level peripheral drivers  
-- Practical inter-task communication and synchronization  
-
-This repository is not a course reproduction.  
-It represents an original implementation built to deepen understanding of bare-metal embedded systems and RTOS architecture through real hardware experimentation.
-
-
+Inspired by embedded systems courses by Israel Gbati, with extensions for shared-bus synchronization, sensor drivers and interrupt-driven IPC.
 
 ## License
-Add a license when you are ready (MIT / Apache-2.0 / etc.).
 
-
-
-
+[MIT](LICENSE)

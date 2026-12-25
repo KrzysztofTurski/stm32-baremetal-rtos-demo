@@ -17,11 +17,10 @@ void osMailboxInit(osMailbox2x32_t *m)
     m->waitingRxMask = 0;
 }
 
-void osMailboxPut(osMailbox2x32_t *m, uint32_t a, uint32_t b)
+/* IRQs must be disabled. Return 1 if a receiver was unblocked. */
+static int putLocked(osMailbox2x32_t *m, uint32_t a, uint32_t b)
 {
-    __disable_irq();
-
-    /* latest: overwrite sample, then wake a single waiting receiver (if any) */
+    /* Overwrite the sample and wake one waiting receiver. */
     m->a = a;
     m->b = b;
     m->hasData = 1;
@@ -29,10 +28,28 @@ void osMailboxPut(osMailbox2x32_t *m, uint32_t a, uint32_t b)
     if (m->waitingRxMask != 0U) {
         int next = findFirst(m->waitingRxMask);
         m->waitingRxMask &= ~(1U << next);
-        osThreadUnblock(next); /* does not touch IRQ state */
+        osThreadUnblock(next); /* Preserve IRQ state. */
+        return 1;
     }
+    return 0;
+}
 
+void osMailboxPut(osMailbox2x32_t *m, uint32_t a, uint32_t b)
+{
+    __disable_irq();
+    (void)putLocked(m, a, b);
     __enable_irq();
+}
+
+void osMailboxPutFromISR(osMailbox2x32_t *m, uint32_t a, uint32_t b)
+{
+    uint32_t saved = __get_PRIMASK();
+    __disable_irq();
+    if (putLocked(m, a, b)) {
+        /* Pend a context switch after the ISR. */
+        SCB->ICSR = SCB_ICSR_PENDSVSET_Msk;
+    }
+    __set_PRIMASK(saved);
 }
 
 void osMailboxGet(osMailbox2x32_t *m, uint32_t *a, uint32_t *b)
@@ -52,12 +69,12 @@ void osMailboxGet(osMailbox2x32_t *m, uint32_t *a, uint32_t *b)
             return;
         }
 
-        /* atomic: register as waiting + block with IRQs OFF (prevents lost-wakeup) */
+        /* Register and block atomically to prevent a lost wakeup. */
         int me = osThreadGetId();
         m->waitingRxMask |= (1U << me);
 
         osThreadBlock(BLOCKED_MBOX_RX);
-        /* returns here after being unblocked */
+        /* Recheck the mailbox after wakeup. */
     }
 }
 
