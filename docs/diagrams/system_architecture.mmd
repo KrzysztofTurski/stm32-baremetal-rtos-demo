@@ -1,0 +1,34 @@
+%%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false, "padding": 20, "nodeSpacing": 35, "rankSpacing": 45}}}%%
+flowchart TD
+    APP["Application tasks"]
+    subgraph SERVICES["Firmware services"]
+        K["RTOS kernel"]
+        IPC["IPC services"]
+        DRV["Peripheral drivers"]
+        IRQ["EXTI handler"]
+    end
+    MCU["STM32F411RE"]
+    LPS_HW["LPS25HB"]
+    ADXL_HW["ADXL345"]
+    SONAR_HW["HC-SR04"]
+
+    APP --> K
+    APP --> IPC
+    APP --> DRV
+    IPC --> K
+    IRQ --> IPC
+    K --> MCU
+    DRV --> MCU
+    MCU -->|EXTI interrupt| IRQ
+    MCU <--> LPS_HW
+    MCU <--> ADXL_HW
+    MCU <--> SONAR_HW
+
+    classDef app fill:#dbeafe,stroke:#2563eb,color:#172554
+    classDef kernel fill:#ede9fe,stroke:#7c3aed,color:#3b0764
+    classDef driver fill:#ccfbf1,stroke:#0f766e,color:#134e4a
+    classDef hardware fill:#f1f5f9,stroke:#64748b,color:#0f172a
+    class APP app
+    class K,IPC kernel
+    class DRV,IRQ driver
+    class MCU,LPS_HW,ADXL_HW,SONAR_HW hardware

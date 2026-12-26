@@ -1,0 +1,29 @@
+%%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false, "padding": 20, "nodeSpacing": 35, "rankSpacing": 45}}}%%
+flowchart TD
+    INT["ADXL345"] -->|INT1 / PB5| ISR["EXTI9_5 ISR"]
+    ISR -->|Event| EVT["Event Mailbox"]
+    EVT --> A["TaskADXL"]
+
+    L["TaskLPS"] --> LM["LPS Mailbox"]
+    A --> AM["ADXL Data Mailbox"]
+    S["TaskSonar"] --> SM["Sonar Mailbox"]
+
+    L -.- MUTEX["I2C1 mutex"]
+    A -.- MUTEX
+
+    LM --> LOG["TaskLogger"]
+    AM --> LOG
+    SM --> LOG
+    LOG --> UART["USART2 TX"]
+    UART --> PC["Serial terminal"]
+
+    classDef task fill:#dbeafe,stroke:#2563eb,color:#172554
+    classDef mailbox fill:#ede9fe,stroke:#7c3aed,color:#3b0764
+    classDef sync fill:#fef3c7,stroke:#d97706,color:#78350f
+    classDef output fill:#dcfce7,stroke:#16a34a,color:#14532d
+    classDef hardware fill:#f1f5f9,stroke:#64748b,color:#0f172a
+    class L,A,S task
+    class EVT,LM,AM,SM mailbox
+    class ISR,MUTEX sync
+    class LOG,UART,PC output
+    class INT hardware

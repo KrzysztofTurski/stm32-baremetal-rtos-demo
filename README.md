@@ -48,78 +48,17 @@ The capture verifies the I2C transactions; INT1 and RTOS scheduling are not capt
 
 ### System architecture
 
-```mermaid
-%%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false, "padding": 20, "nodeSpacing": 35, "rankSpacing": 45}}}%%
-flowchart TD
-    APP["Application tasks"]
-    subgraph SERVICES["Firmware services"]
-        K["RTOS kernel"]
-        IPC["IPC services"]
-        DRV["Peripheral drivers"]
-        IRQ["EXTI handler"]
-    end
-    MCU["STM32F411RE"]
-    LPS_HW["LPS25HB"]
-    ADXL_HW["ADXL345"]
-    SONAR_HW["HC-SR04"]
+![System architecture](docs/images/system_architecture.png)
 
-    APP --> K
-    APP --> IPC
-    APP --> DRV
-    IPC --> K
-    IRQ --> IPC
-    K --> MCU
-    DRV --> MCU
-    MCU -->|EXTI interrupt| IRQ
-    MCU <--> LPS_HW
-    MCU <--> ADXL_HW
-    MCU <--> SONAR_HW
-
-    classDef app fill:#dbeafe,stroke:#2563eb,color:#172554
-    classDef kernel fill:#ede9fe,stroke:#7c3aed,color:#3b0764
-    classDef driver fill:#ccfbf1,stroke:#0f766e,color:#134e4a
-    classDef hardware fill:#f1f5f9,stroke:#64748b,color:#0f172a
-    class APP app
-    class K,IPC kernel
-    class DRV,IRQ driver
-    class MCU,LPS_HW,ADXL_HW,SONAR_HW hardware
-```
+[Mermaid source](docs/diagrams/system_architecture.mmd)
 
 Application tasks: `TaskLPS`, `TaskADXL`, `TaskSonar`, `TaskLogger` and `IdleTask`. RTOS services use SysTick, PendSV, mutexes and mailboxes; peripheral drivers use I2C1, TIM2 and USART2 through CMSIS and direct register access.
 
 ### Interrupt-driven data flow
 
-```mermaid
-%%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false, "padding": 20, "nodeSpacing": 35, "rankSpacing": 45}}}%%
-flowchart TD
-    INT["ADXL345"] -->|INT1 / PB5| ISR["EXTI9_5 ISR"]
-    ISR -->|Event| EVT["Event Mailbox"]
-    EVT --> A["TaskADXL"]
+![Interrupt-driven data flow](docs/images/interrupt_data_flow.png)
 
-    L["TaskLPS"] --> LM["LPS Mailbox"]
-    A --> AM["ADXL Data Mailbox"]
-    S["TaskSonar"] --> SM["Sonar Mailbox"]
-
-    L -.- MUTEX["I2C1 mutex"]
-    A -.- MUTEX
-
-    LM --> LOG["TaskLogger"]
-    AM --> LOG
-    SM --> LOG
-    LOG --> UART["USART2 TX"]
-    UART --> PC["Serial terminal"]
-
-    classDef task fill:#dbeafe,stroke:#2563eb,color:#172554
-    classDef mailbox fill:#ede9fe,stroke:#7c3aed,color:#3b0764
-    classDef sync fill:#fef3c7,stroke:#d97706,color:#78350f
-    classDef output fill:#dcfce7,stroke:#16a34a,color:#14532d
-    classDef hardware fill:#f1f5f9,stroke:#64748b,color:#0f172a
-    class L,A,S task
-    class EVT,LM,AM,SM mailbox
-    class ISR,MUTEX sync
-    class LOG,UART,PC output
-    class INT hardware
-```
+[Mermaid source](docs/diagrams/interrupt_data_flow.mmd)
 
 Solid arrows show event and data flow. Dotted links indicate shared I2C1 bus synchronization, not data transfers. TaskLogger is the only UART writer after scheduler startup (115200 baud).
 
@@ -189,7 +128,9 @@ stm32-baremetal-rtos-demo/
 │           └── osMutex.c/.h
 ├── platform/stm32f411/cmsis/
 ├── ide/stm32cubeide/
-├── docs/images/             # Hardware and protocol captures
+├── docs/
+│   ├── images/              # Hardware, protocol and architecture images
+│   └── diagrams/            # Editable Mermaid sources
 ├── LICENSE
 └── README.md
 ```
